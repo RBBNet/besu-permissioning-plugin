@@ -1,6 +1,6 @@
-# Hyperledger Besu On-Chain Permissioning Plugin
+# On-Chain Permissioning Plugin for Hyperledger Besu
 
-An enterprise-grade **On-Chain Permissioning Plugin** for Hyperledger Besu. This plugin validates EVM transactions and P2P node connections using smart contracts via Besu's `TransactionSimulationService` API.
+CPQD developed this on-chain permissioning plugin for Hyperledger Besu. It validates EVM transactions and P2P node connections using smart contracts via Besu's `TransactionSimulationService` API.
 
 It restores and modernizes the on-chain permissioning capabilities using an Ingress-Proxy-Rules smart contract pattern.
 
