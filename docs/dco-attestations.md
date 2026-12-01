@@ -40,12 +40,12 @@ Recorded author email: `rayang@cpqd.com.br`
 
 Recorded author email: `rfialho@cpqd.com.br`
 
-- [ ] `2c7b08adceef932d0d4f18159357f9de607a8293` — fix(node): permit only fixed nodes until the node first reaches sync (#11)
-- [ ] `93ce5e2ed2f9d60ecf20ccadeb2f23cafa8dd553` — fix(tx): permit a transaction only on an exact ABI bool true (#9) (#12)
+- [x] `2c7b08adceef932d0d4f18159357f9de607a8293` — fix(node): permit only fixed nodes until the node first reaches sync (#11)
+- [x] `93ce5e2ed2f9d60ecf20ccadeb2f23cafa8dd553` — fix(tx): permit a transaction only on an exact ABI bool true (#9) (#12)
 
 **Declaration template**
 
-> I, [full name], certify under the Developer Certificate of Origin 1.1 that I have the right to submit my contributions identified by the SHAs I checked above. I apply my sign-off to those contributions on [YYYY-MM-DD].
+> I, Rafael Fialho Pinto Coelho, certify under the Developer Certificate of Origin 1.1 that I have the right to submit my contributions identified by the SHAs I checked above. I apply my sign-off to those contributions on 2026-12-01.
 
 ## Gladstone Moises Arantes Junior
 
