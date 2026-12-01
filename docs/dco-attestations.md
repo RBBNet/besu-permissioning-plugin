@@ -51,10 +51,10 @@ Recorded author email: `rfialho@cpqd.com.br`
 
 Recorded author email: `glads@bndes.gov.br`
 
-- [ ] `18eceaee7ea54690977ac5e102234af3a0887166` — fix(config): abort startup on missing or invalid configuration (#7)
-- [ ] `1bfb9ee77d39419b8491f840fcd968867a98e267` — fix(metrics): besu_ prefix and stable, documented counter names (#6)
-- [ ] `983fcd8762ef829c1b4b7f8bc3ed8772036067de` — fix(core): query the Ingress contracts directly (new nodes can join existing networks) (#5)
+- [x] `18eceaee7ea54690977ac5e102234af3a0887166` — fix(config): abort startup on missing or invalid configuration (#7)
+- [x] `1bfb9ee77d39419b8491f840fcd968867a98e267` — fix(metrics): besu_ prefix and stable, documented counter names (#6)
+- [x] `983fcd8762ef829c1b4b7f8bc3ed8772036067de` — fix(core): query the Ingress contracts directly (new nodes can join existing networks) (#5)
 
 **Declaration template**
 
-> I, [full name], certify under the Developer Certificate of Origin 1.1 that I have the right to submit my contributions identified by the SHAs I checked above. I apply my sign-off to those contributions on [YYYY-MM-DD].
+> I, Gladstone Moises Arantes Junior, certify under the Developer Certificate of Origin 1.1 that I have the right to submit my contributions identified by the SHAs I checked above. I apply my sign-off to those contributions on 2026-12-01.
