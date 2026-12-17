@@ -58,6 +58,19 @@ class OnChainTransactionPermissioningProvider implements TransactionPermissionin
       return false;
     }
 
+    if (plugin.isAccountIngressAbsentAtHead()) {
+      // Same as Besu's former native on-chain permissioning: while there is no account at the
+      // Account Ingress address (e.g. blocks from before the contract was deployed), every
+      // transaction is allowed, so that those blocks can still be imported.
+      LOG.warn(
+          "Account permissioning smart contract not found at address {} in current head block. Any transaction will be allowed.",
+          plugin.getAccountIngressAddress());
+      if (plugin.getTxPermittedCounter() != null) {
+        plugin.getTxPermittedCounter().inc();
+      }
+      return true;
+    }
+
     try {
       // The Account Ingress contract is queried directly, exactly as Besu's former native
       // on-chain permissioning did. The Ingress forwards to the current Rules contract and

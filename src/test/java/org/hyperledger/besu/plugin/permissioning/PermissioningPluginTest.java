@@ -44,6 +44,8 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.CallParameter;
 import org.hyperledger.besu.datatypes.Transaction;
+import org.hyperledger.besu.evm.account.Account;
+import org.hyperledger.besu.evm.worldstate.WorldView;
 import org.hyperledger.besu.plugin.ServiceManager;
 import org.hyperledger.besu.plugin.data.BlockHeader;
 import org.hyperledger.besu.plugin.data.EnodeURL;
@@ -53,6 +55,7 @@ import org.hyperledger.besu.plugin.services.BlockchainService;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.PermissioningService;
 import org.hyperledger.besu.plugin.services.TransactionSimulationService;
+import org.hyperledger.besu.plugin.services.WorldStateService;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
 import org.hyperledger.besu.plugin.services.sync.SynchronizationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -532,7 +535,7 @@ class PermissioningPluginTest {
 
     PermissioningPlugin plugin = new PermissioningPlugin(VALID_CONFIG::get);
     plugin.register(serviceManager);
-    plugin.start();
+    plugin.setupMetrics(metricsSystem);
     plugin.setNodeIngressAddress(VALID_ADDRESS);
     plugin.setSynchronizationService(syncService(false, false));
     plugin.setFixedNodes(Set.of(FIXED_ID), LOCAL_ID);
@@ -732,5 +735,104 @@ class PermissioningPluginTest {
         "After sync, a fixed node is no longer permitted without the contract");
     verify(simulationService, atLeastOnce())
         .simulate(any(CallParameter.class), any(), any(), any(), any());
+  }
+
+  // --- Startup check and absent Account Ingress, as in Besu's former native permissioning ---
+
+  private static WorldStateService worldStateWith(final Address address, final boolean exists) {
+    WorldView worldView = mock(WorldView.class);
+    when(worldView.get(address)).thenReturn(exists ? mock(Account.class) : null);
+    WorldStateService worldStateService = mock(WorldStateService.class);
+    when(worldStateService.getWorldView()).thenReturn(worldView);
+    return worldStateService;
+  }
+
+  private PermissioningPlugin startupPlugin(final Bytes output, final boolean accountExists) {
+    PermissioningPlugin plugin = pluginWithSimulatedOutput(output);
+    plugin.setAccountIngressAddress(VALID_ADDRESS);
+    plugin.setNodeIngressAddress(null);
+    plugin.setWorldStateService(worldStateWith(VALID_ADDRESS, accountExists));
+    return plugin;
+  }
+
+  @Test
+  void startupAcceptsAWellFormedAnswerFromTheAccountIngress() {
+    assertDoesNotThrow(
+        startupPlugin(PermissioningPluginFunctions.V2_TRUE_RESPONSE, true)
+            ::validatePermissioningContracts);
+    assertDoesNotThrow(
+        startupPlugin(PermissioningPluginFunctions.V2_FALSE_RESPONSE, true)
+            ::validatePermissioningContracts);
+  }
+
+  @Test
+  void startupFailsWhenTheAccountIngressAnswerIsMalformed() {
+    for (Bytes output : List.of(Bytes.EMPTY, Bytes.of(1), Bytes32.leftPad(Bytes.of(2)))) {
+      assertThrows(
+          IllegalStateException.class,
+          startupPlugin(output, true)::validatePermissioningContracts,
+          "Malformed output must abort startup: " + output);
+    }
+  }
+
+  @Test
+  void startupFailsWhenTheAccountIngressCallFails() {
+    PermissioningPlugin plugin = startupPlugin(Bytes.EMPTY, true);
+    when(simulationService.simulate(any(CallParameter.class), any(), any(), any(), any()))
+        .thenReturn(Optional.empty());
+    assertThrows(IllegalStateException.class, plugin::validatePermissioningContracts);
+  }
+
+  @Test
+  void startupAcceptsAnAccountIngressAbsentAtTheHead() {
+    PermissioningPlugin plugin = startupPlugin(Bytes.EMPTY, false);
+    assertDoesNotThrow(plugin::validatePermissioningContracts);
+    verify(simulationService, never())
+        .simulate(any(CallParameter.class), any(), any(), any(), any());
+  }
+
+  @Test
+  void startupFailsWhenTheNodeIngressAnswerIsMalformed() {
+    PermissioningPlugin plugin = startupPlugin(Bytes.EMPTY, false);
+    plugin.setNodeIngressAddress(VALID_ADDRESS);
+    plugin.setNodeContractVersion(2);
+    assertThrows(IllegalStateException.class, plugin::validatePermissioningContracts);
+  }
+
+  @Test
+  void startupAcceptsAWellFormedAnswerFromTheNodeIngress() {
+    PermissioningPlugin v2 = startupPlugin(PermissioningPluginFunctions.V2_FALSE_RESPONSE, true);
+    v2.setNodeIngressAddress(VALID_ADDRESS);
+    v2.setNodeContractVersion(2);
+    assertDoesNotThrow(v2::validatePermissioningContracts);
+
+    PermissioningPlugin v1 = startupPlugin(PermissioningPluginFunctions.TRUE_RESPONSE, false);
+    v1.setNodeIngressAddress(VALID_ADDRESS);
+    v1.setNodeContractVersion(1);
+    assertDoesNotThrow(v1::validatePermissioningContracts);
+  }
+
+  @Test
+  void transactionIsPermittedWhileTheAccountIngressIsAbsentAtTheHead() {
+    PermissioningPlugin plugin =
+        startupPlugin(PermissioningPluginFunctions.V2_FALSE_RESPONSE, false);
+    Transaction tx = mock(Transaction.class);
+    when(tx.getSender()).thenReturn(VALID_ADDRESS);
+
+    assertTrue(new OnChainTransactionPermissioningProvider(plugin).isPermitted(tx));
+    verify(simulationService, never())
+        .simulate(any(CallParameter.class), any(), any(), any(), any());
+  }
+
+  @Test
+  void transactionIsDecidedByTheContractOnceTheAccountIngressExists() {
+    PermissioningPlugin plugin =
+        startupPlugin(PermissioningPluginFunctions.V2_FALSE_RESPONSE, true);
+    Transaction tx = mock(Transaction.class);
+    when(tx.getSender()).thenReturn(VALID_ADDRESS);
+    doReturn(Optional.empty()).when(tx).getTo();
+    when(tx.getPayload()).thenReturn(Bytes.EMPTY);
+
+    assertFalse(new OnChainTransactionPermissioningProvider(plugin).isPermitted(tx));
   }
 }
