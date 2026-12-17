@@ -667,6 +667,24 @@ class PermissioningPluginTest {
   }
 
   @Test
+  void hasReachedSyncWaitsForLocalHeadToReachBestPeer() {
+    PermissioningPlugin plugin = new PermissioningPlugin();
+    plugin.setSynchronizationService(syncService(true, true)); // best peer at block 100
+    BlockHeader head = mock(BlockHeader.class);
+    BlockchainService chain = mock(BlockchainService.class);
+    when(chain.getChainHeadHeader()).thenReturn(head);
+    plugin.setBlockchainService(chain);
+
+    when(head.getNumber()).thenReturn(96L);
+    assertFalse(
+        plugin.hasReachedSync(),
+        "Within Besu's in-sync tolerance but behind the best peer: keep the pre-sync mode");
+
+    when(head.getNumber()).thenReturn(100L);
+    assertTrue(plugin.hasReachedSync());
+  }
+
+  @Test
   void preSyncPermitsOutboundToFixedNodeWithoutCallingContract() {
     OnChainNodePermissioningProvider provider =
         new OnChainNodePermissioningProvider(preSyncPlugin());

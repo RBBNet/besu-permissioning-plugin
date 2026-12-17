@@ -492,7 +492,14 @@ public class PermissioningPlugin implements BesuPlugin {
     return fixedNodeIds.contains(enode.getNodeId());
   }
 
-  /** One-way latch: once the node has reached sync, it never goes back to pre-sync mode. */
+  /**
+   * One-way latch: once the node has reached sync, it never goes back to pre-sync mode.
+   *
+   * <p>Besu's {@code isInSync()} tolerates a local head a few blocks behind the best peer. The
+   * latch also waits for the local head to reach the best peer's estimated height: otherwise the
+   * first contract decisions are taken on a state that may not yet include the node's own
+   * registration, and the node drops its only peer until Besu retries it.
+   */
   boolean hasReachedSync() {
     if (reachedSync.get()) {
       return true;
@@ -501,12 +508,27 @@ public class PermissioningPlugin implements BesuPlugin {
     if (sync == null) {
       return true;
     }
-    if (sync.getBestPeerChainHead().isPresent()
+    Optional<Long> bestPeerHead = sync.getBestPeerChainHead();
+    if (bestPeerHead.isPresent()
         && sync.isInSync()
+        && localHeadReached(bestPeerHead.get())
         && reachedSync.compareAndSet(false, true)) {
       LOG.info("Node reached sync. Node permissioning is now decided by the NodeRules contract.");
     }
     return reachedSync.get();
+  }
+
+  private boolean localHeadReached(final long bestPeerHead) {
+    BlockchainService chain = blockchainService;
+    if (chain == null) {
+      return true;
+    }
+    try {
+      return chain.getChainHeadHeader().getNumber() >= bestPeerHead;
+    } catch (Exception e) {
+      LOG.warn("Could not read the local chain head: {}", e.getMessage());
+      return false;
+    }
   }
 
   // --- Package-private test harness mutators (VisibleForTesting) ---
