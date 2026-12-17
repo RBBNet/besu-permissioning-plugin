@@ -15,6 +15,8 @@ package org.hyperledger.besu.plugin.permissioning;
 
 import java.io.IOException;
 import java.math.BigInteger;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.spec.ECPoint;
@@ -45,6 +47,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.PermissioningService;
 import org.hyperledger.besu.plugin.services.SecurityModuleService;
 import org.hyperledger.besu.plugin.services.TransactionSimulationService;
+import org.hyperledger.besu.plugin.services.WorldStateService;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
 import org.hyperledger.besu.plugin.services.sync.SynchronizationService;
 import org.slf4j.Logger;
@@ -58,6 +61,14 @@ public class PermissioningPlugin implements BesuPlugin {
   static final String ENV_ACCOUNTS_ADDRESS = "BESU_PERMISSIONS_ACCOUNTS_CONTRACT_ADDRESS";
   static final String ENV_NODES_ADDRESS = "BESU_PERMISSIONS_NODES_CONTRACT_ADDRESS";
   static final String ENV_NODES_VERSION = "BESU_PERMISSIONS_NODES_CONTRACT_VERSION";
+
+  // Arbitrary enode used only by the startup check (the same one Besu's native check used).
+  static final String VALIDATION_NODE_ID =
+      "6f8a80d14311c39f35f516fa664deaaaa13e85b2f7493f37f6144d86991ec012"
+          + "937307647bd3b9a82abe2974e1407241d54947bbb39763a4cac9f77166ad92a0";
+  static final String VALIDATION_NODE_HOST = "10.3.58.6";
+  static final InetAddress VALIDATION_NODE_IP = validationNodeIp();
+  static final int VALIDATION_NODE_PORT = 30303;
   static final String ENV_GAS_LIMIT = "BESU_PERMISSIONS_SIMULATION_GAS_LIMIT";
 
   /** Contract addresses must be given in full: Besu's Address parser left-pads short values. */
@@ -82,6 +93,7 @@ public class PermissioningPlugin implements BesuPlugin {
   private ServiceManager serviceManager;
   private TransactionSimulationService simulationService;
   private BlockchainService blockchainService;
+  private WorldStateService worldStateService;
 
   private Address accountIngressAddress;
   private Address nodeIngressAddress;
@@ -271,6 +283,11 @@ public class PermissioningPlugin implements BesuPlugin {
         LOG.warn("SynchronizationService unavailable. Pre-sync node permissioning disabled.");
       }
       loadFixedNodes();
+      this.worldStateService = serviceManager.getService(WorldStateService.class).orElse(null);
+      if (worldStateService == null) {
+        LOG.warn("WorldStateService unavailable. The Account Ingress existence check is disabled.");
+      }
+      validatePermissioningContracts();
     }
 
     if (nodeIngressAddress == null) {
@@ -282,6 +299,115 @@ public class PermissioningPlugin implements BesuPlugin {
   @Override
   public void stop() {
     LOG.info("On-Chain Permissioning Plugin stopped.");
+  }
+
+  /**
+   * Startup check, reproducing Besu's former native on-chain permissioning (up to 25.5): before the
+   * node starts, each configured Ingress is called once at the local chain head and must answer
+   * with a well-formed boolean. The permission itself is ignored; only the call is checked. A
+   * failed call or a malformed answer makes the plugin throw, so Besu aborts startup.
+   *
+   * <p>As in the native implementation, an Account Ingress address with no account at the head is
+   * accepted (with a warning), because transactions are allowed while it does not exist (see {@link
+   * #isAccountIngressAbsentAtHead()}). The Node Ingress has no such exception.
+   */
+  void validatePermissioningContracts() {
+    if (simulationService == null || blockchainService == null) {
+      return;
+    }
+    LOG.debug("Validating onchain account permissioning smart contract configuration");
+    if (accountIngressAddress != null && !isAccountIngressAbsentAtHead()) {
+      Bytes payload =
+          Bytes.concatenate(
+              PermissioningPluginFunctions.TRANSACTION_ALLOWED_SELECTOR,
+              PermissioningPluginFunctions.encodeTransactionAllowed(
+                  Address.ZERO,
+                  Address.ZERO,
+                  BigInteger.ZERO,
+                  BigInteger.ZERO,
+                  BigInteger.ZERO,
+                  Bytes.EMPTY));
+      Optional<Bytes> output = callContract(accountIngressAddress, payload);
+      if (output.isEmpty()
+          || !(output.get().equals(PermissioningPluginFunctions.V2_TRUE_RESPONSE)
+              || output.get().equals(PermissioningPluginFunctions.V2_FALSE_RESPONSE))) {
+        String message =
+            "Error validating onchain account permissioning smart contract configuration: "
+                + "the call to "
+                + accountIngressAddress
+                + (output.isEmpty() ? " failed" : " returned an unexpected output " + output.get());
+        LOG.error(message);
+        throw new IllegalStateException(message);
+      }
+    }
+
+    if (nodeIngressAddress != null) {
+      LOG.debug("Validating onchain node permissioning smart contract configuration");
+      Bytes payload;
+      Bytes trueResponse;
+      Bytes falseResponse;
+      if (nodeContractVersion == 2) {
+        payload =
+            PermissioningPluginFunctions.encodeConnectionAllowedV2(
+                VALIDATION_NODE_ID, VALIDATION_NODE_HOST, VALIDATION_NODE_PORT);
+        trueResponse = PermissioningPluginFunctions.V2_TRUE_RESPONSE;
+        falseResponse = PermissioningPluginFunctions.V2_FALSE_RESPONSE;
+      } else {
+        payload =
+            Bytes.concatenate(
+                PermissioningPluginFunctions.CONNECTION_ALLOWED_SELECTOR,
+                PermissioningPluginFunctions.encodeConnectionAllowed(
+                    Bytes.fromHexString(VALIDATION_NODE_ID),
+                    VALIDATION_NODE_IP,
+                    VALIDATION_NODE_PORT,
+                    Bytes.fromHexString(VALIDATION_NODE_ID),
+                    VALIDATION_NODE_IP,
+                    VALIDATION_NODE_PORT));
+        trueResponse = PermissioningPluginFunctions.TRUE_RESPONSE;
+        falseResponse = PermissioningPluginFunctions.FALSE_RESPONSE;
+      }
+      Optional<Bytes> output = callContract(nodeIngressAddress, payload);
+      if (output.isEmpty()
+          || !(output.get().equals(trueResponse) || output.get().equals(falseResponse))) {
+        String message =
+            String.format(
+                "Error: node permissioning contract at address %s does not match the expected interface version %s.",
+                nodeIngressAddress, nodeContractVersion);
+        LOG.error(message);
+        throw new IllegalStateException(message);
+      }
+      LOG.debug(
+          "Successful validation of onchain node permissioning smart contract configuration!");
+    }
+  }
+
+  private static InetAddress validationNodeIp() {
+    try {
+      return InetAddress.getByAddress(new byte[] {10, 3, 58, 6});
+    } catch (UnknownHostException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * True when there is no account at the Account Ingress address in the local chain head. Besu's
+   * former native on-chain permissioning allowed every transaction in that case (with a warning),
+   * so that blocks from before the contract existed can still be imported. False when the world
+   * state cannot be read, so that the contract call decides.
+   */
+  boolean isAccountIngressAbsentAtHead() {
+    if (worldStateService == null || accountIngressAddress == null) {
+      return false;
+    }
+    try {
+      return worldStateService.getWorldView().get(accountIngressAddress) == null;
+    } catch (Exception e) {
+      LOG.warn(
+          "PermissioningPlugin: unable to read the world state for {}: {}",
+          accountIngressAddress,
+          e.getMessage());
+      return false;
+    }
   }
 
   Optional<Bytes> callContract(final Address target, final Bytes payload) {
@@ -492,7 +618,14 @@ public class PermissioningPlugin implements BesuPlugin {
     return fixedNodeIds.contains(enode.getNodeId());
   }
 
-  /** One-way latch: once the node has reached sync, it never goes back to pre-sync mode. */
+  /**
+   * One-way latch: once the node has reached sync, it never goes back to pre-sync mode.
+   *
+   * <p>Besu's {@code isInSync()} tolerates a local head a few blocks behind the best peer. The
+   * latch also waits for the local head to reach the best peer's estimated height: otherwise the
+   * first contract decisions are taken on a state that may not yet include the node's own
+   * registration, and the node drops its only peer until Besu retries it.
+   */
   boolean hasReachedSync() {
     if (reachedSync.get()) {
       return true;
@@ -501,12 +634,27 @@ public class PermissioningPlugin implements BesuPlugin {
     if (sync == null) {
       return true;
     }
-    if (sync.getBestPeerChainHead().isPresent()
+    Optional<Long> bestPeerHead = sync.getBestPeerChainHead();
+    if (bestPeerHead.isPresent()
         && sync.isInSync()
+        && localHeadReached(bestPeerHead.get())
         && reachedSync.compareAndSet(false, true)) {
       LOG.info("Node reached sync. Node permissioning is now decided by the NodeRules contract.");
     }
     return reachedSync.get();
+  }
+
+  private boolean localHeadReached(final long bestPeerHead) {
+    BlockchainService chain = blockchainService;
+    if (chain == null) {
+      return true;
+    }
+    try {
+      return chain.getChainHeadHeader().getNumber() >= bestPeerHead;
+    } catch (Exception e) {
+      LOG.warn("Could not read the local chain head: {}", e.getMessage());
+      return false;
+    }
   }
 
   // --- Package-private test harness mutators (VisibleForTesting) ---
@@ -537,6 +685,10 @@ public class PermissioningPlugin implements BesuPlugin {
 
   void setSimulationService(final TransactionSimulationService service) {
     this.simulationService = service;
+  }
+
+  void setWorldStateService(final WorldStateService service) {
+    this.worldStateService = service;
   }
 
   void setBlockchainService(final BlockchainService service) {

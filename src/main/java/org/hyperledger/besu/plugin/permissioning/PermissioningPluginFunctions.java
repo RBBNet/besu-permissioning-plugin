@@ -89,19 +89,41 @@ public class PermissioningPluginFunctions {
    */
   public static Bytes encodeTransactionAllowed(final Transaction transaction) {
     Address sender = transaction.getSender();
-    Address target = transaction.getTo().map(Address.class::cast).orElse(Address.ZERO);
-    BigInteger value = extractTransactionValue(transaction);
-    BigInteger gasPrice = extractTransactionGasPrice(transaction);
-    BigInteger gasLimit = BigInteger.valueOf(transaction.getGasLimit());
+    return encodeTransactionAllowed(
+        sender != null ? sender : Address.ZERO,
+        transaction.getTo().map(Address.class::cast).orElse(Address.ZERO),
+        extractTransactionValue(transaction),
+        extractTransactionGasPrice(transaction),
+        BigInteger.valueOf(transaction.getGasLimit()),
+        transaction.getPayload());
+  }
 
+  /**
+   * ABI-encodes the {@code transactionAllowed} arguments from their individual values.
+   *
+   * @param sender transaction sender
+   * @param target transaction target ({@link Address#ZERO} for contract creation)
+   * @param value value transferred
+   * @param gasPrice gas price
+   * @param gasLimit gas limit
+   * @param payload transaction payload
+   * @return ABI-encoded bytes payload (without the function selector)
+   */
+  public static Bytes encodeTransactionAllowed(
+      final Address sender,
+      final Address target,
+      final BigInteger value,
+      final BigInteger gasPrice,
+      final BigInteger gasLimit,
+      final Bytes payload) {
     return Bytes.concatenate(
-        encodeAddress(sender != null ? sender : Address.ZERO),
+        encodeAddress(sender),
         encodeAddress(target),
         encodeUInt256(value),
         encodeUInt256(gasPrice),
         encodeUInt256(gasLimit),
         encodeUInt256(BigInteger.valueOf(32L * 6L)),
-        encodeBytes(transaction.getPayload()));
+        encodeBytes(payload));
   }
 
   /**
@@ -192,15 +214,42 @@ public class PermissioningPluginFunctions {
    */
   public static Bytes encodeConnectionAllowed(
       final EnodeURL sourceEnode, final EnodeURL destinationEnode) {
+    return encodeConnectionAllowed(
+        sourceEnode.getNodeId(),
+        sourceEnode.getIp(),
+        sourceEnode.getListeningPortOrZero(),
+        destinationEnode.getNodeId(),
+        destinationEnode.getIp(),
+        destinationEnode.getListeningPortOrZero());
+  }
+
+  /**
+   * Encodes the V1 {@code connectionAllowed} arguments from their individual values.
+   *
+   * @param sourceNodeId source node id (64 bytes)
+   * @param sourceIp source IP address
+   * @param sourcePort source listening port
+   * @param destinationNodeId destination node id (64 bytes)
+   * @param destinationIp destination IP address
+   * @param destinationPort destination listening port
+   * @return ABI-encoded parameters payload (without the function selector)
+   */
+  public static Bytes encodeConnectionAllowed(
+      final Bytes sourceNodeId,
+      final InetAddress sourceIp,
+      final int sourcePort,
+      final Bytes destinationNodeId,
+      final InetAddress destinationIp,
+      final int destinationPort) {
     return Bytes.concatenate(
-        sourceEnode.getNodeId().slice(0, 32),
-        sourceEnode.getNodeId().slice(32, 32),
-        encodeIp(sourceEnode.getIp()),
-        encodePort(sourceEnode.getListeningPortOrZero()),
-        destinationEnode.getNodeId().slice(0, 32),
-        destinationEnode.getNodeId().slice(32, 32),
-        encodeIp(destinationEnode.getIp()),
-        encodePort(destinationEnode.getListeningPortOrZero()));
+        sourceNodeId.slice(0, 32),
+        sourceNodeId.slice(32, 32),
+        encodeIp(sourceIp),
+        encodePort(sourcePort),
+        destinationNodeId.slice(0, 32),
+        destinationNodeId.slice(32, 32),
+        encodeIp(destinationIp),
+        encodePort(destinationPort));
   }
 
   /**
