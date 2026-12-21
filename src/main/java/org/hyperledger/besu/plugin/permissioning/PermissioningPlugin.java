@@ -13,6 +13,9 @@
 
 package org.hyperledger.besu.plugin.permissioning;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.file.Files;
@@ -22,6 +25,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -59,6 +63,11 @@ public class PermissioningPlugin implements BesuPlugin {
   static final String ENV_NODES_ADDRESS = "BESU_PERMISSIONS_NODES_CONTRACT_ADDRESS";
   static final String ENV_NODES_VERSION = "BESU_PERMISSIONS_NODES_CONTRACT_VERSION";
   static final String ENV_GAS_LIMIT = "BESU_PERMISSIONS_SIMULATION_GAS_LIMIT";
+
+  static final String ENV_BOOTNODES = "BESU_BOOTNODES";
+  static final String ENV_FIXED_NODES = "BESU_PERMISSIONS_FIXED_NODES";
+  static final String ENV_GENESIS_FILE = "BESU_GENESIS_FILE";
+  static final String ENV_DISCOVERY_ENABLED = "BESU_DISCOVERY_ENABLED";
 
   /** Contract addresses must be given in full: Besu's Address parser left-pads short values. */
   private static final Pattern FULL_ADDRESS = Pattern.compile("^0x[0-9a-fA-F]{40}$");
@@ -410,8 +419,9 @@ public class PermissioningPlugin implements BesuPlugin {
 
   void loadFixedNodes() {
     Set<Bytes> ids = new HashSet<>();
-    addEnodeIds(System.getenv("BESU_BOOTNODES"), ids);
-    addEnodeIds(System.getenv("BESU_PERMISSIONS_FIXED_NODES"), ids);
+    addEnodeIds(env.apply(ENV_BOOTNODES), ids);
+    addEnodeIds(env.apply(ENV_FIXED_NODES), ids);
+    addGenesisBootnodes(ids);
     serviceManager
         .getService(BesuConfiguration.class)
         .ifPresent(
@@ -426,6 +436,45 @@ public class PermissioningPlugin implements BesuPlugin {
               }
             });
     setFixedNodes(ids, resolveLocalNodeId());
+  }
+
+  /**
+   * Adds the bootnodes declared in the genesis file, under the conditions in which Besu uses them:
+   * no bootnodes configured explicitly, and discovery enabled. With discovery disabled Besu never
+   * dials them, and treating them as fixed nodes would only make the node refuse its other peers.
+   */
+  void addGenesisBootnodes(final Set<Bytes> ids) {
+    String genesisFile = env.apply(ENV_GENESIS_FILE);
+    String discoveryEnabled = env.apply(ENV_DISCOVERY_ENABLED);
+    if (genesisFile == null
+        || genesisFile.isBlank()
+        || env.apply(ENV_BOOTNODES) != null
+        || (discoveryEnabled != null && "false".equalsIgnoreCase(discoveryEnabled.trim()))) {
+      return;
+    }
+    try {
+      JsonNode genesis = new ObjectMapper().readTree(Path.of(genesisFile).toFile());
+      JsonNode bootnodes = field(field(field(genesis, "config"), "discovery"), "bootnodes");
+      Set<Bytes> genesisIds = new HashSet<>();
+      bootnodes.forEach(bootnode -> addEnodeIds(bootnode.asText(), genesisIds));
+      if (!genesisIds.isEmpty()) {
+        LOG.info("Read {} bootnode(s) from the genesis file {}.", genesisIds.size(), genesisFile);
+      }
+      ids.addAll(genesisIds);
+    } catch (IOException | RuntimeException e) {
+      LOG.error(
+          "Could not read the bootnodes from the genesis file {}: {}", genesisFile, e.getMessage());
+    }
+  }
+
+  /** Returns the named field, ignoring case as Besu does, or a missing node if it is absent. */
+  private static JsonNode field(final JsonNode parent, final String name) {
+    for (Map.Entry<String, JsonNode> entry : parent.properties()) {
+      if (entry.getKey().equalsIgnoreCase(name)) {
+        return entry.getValue();
+      }
+    }
+    return MissingNode.getInstance();
   }
 
   /**
