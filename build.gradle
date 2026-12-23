@@ -21,6 +21,7 @@ dependencies {
     compileOnly 'org.apache.tuweni:tuweni-units:2.1.0'
     compileOnly 'org.bouncycastle:bcprov-jdk18on:1.78'
     compileOnly 'org.slf4j:slf4j-api:2.0.9'
+    compileOnly 'com.fasterxml.jackson.core:jackson-databind:2.19.2'
 
     // Third-party dependencies bundled into plugin shadow JAR
     implementation 'com.google.guava:guava:33.0.0-jre'
@@ -33,6 +34,7 @@ dependencies {
     testImplementation 'org.apache.tuweni:tuweni-units:2.1.0'
     testImplementation 'org.bouncycastle:bcprov-jdk18on:1.78'
     testImplementation 'org.slf4j:slf4j-api:2.0.9'
+    testImplementation 'com.fasterxml.jackson.core:jackson-databind:2.19.2'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testImplementation 'org.mockito:mockito-core:5.10.0'
 

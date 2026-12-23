@@ -29,9 +29,12 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.spec.ECPoint;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -52,11 +55,14 @@ import org.hyperledger.besu.plugin.data.TransactionSimulationResult;
 import org.hyperledger.besu.plugin.services.BlockchainService;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.PermissioningService;
+import org.hyperledger.besu.plugin.services.SecurityModuleService;
 import org.hyperledger.besu.plugin.services.TransactionSimulationService;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
+import org.hyperledger.besu.plugin.services.securitymodule.SecurityModule;
 import org.hyperledger.besu.plugin.services.sync.SynchronizationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
 class PermissioningPluginTest {
@@ -611,6 +617,122 @@ class PermissioningPluginTest {
             Bytes.fromHexString("0x" + "cd".repeat(64)),
             Bytes.fromHexString("0x" + "ef".repeat(64))),
         ids);
+  }
+
+  // --- Genesis bootnodes as fixed nodes ---
+
+  @TempDir Path tempDir;
+
+  private String genesisFile(final String content) throws IOException {
+    return Files.writeString(tempDir.resolve("genesis.json"), content).toString();
+  }
+
+  private String genesisWithBootnode() throws IOException {
+    return genesisFile(
+        "{\"config\":{\"chainId\":1,\"discovery\":{\"bootnodes\":[\"enode://"
+            + "22".repeat(64)
+            + "@[2001:db8::1]:30303\"]}},\"alloc\":{\"enode://"
+            + "33".repeat(64)
+            + "@10.0.0.3:30303\":{}}}");
+  }
+
+  private static Set<Bytes> genesisBootnodes(final Map<String, String> config) {
+    Set<Bytes> ids = new HashSet<>();
+    new PermissioningPlugin(config::get).addGenesisBootnodes(ids);
+    return ids;
+  }
+
+  @Test
+  void genesisBootnodesAreFixedNodes() throws IOException {
+    String genesis = genesisWithBootnode();
+    assertEquals(
+        Set.of(FIXED_ID), genesisBootnodes(Map.of(PermissioningPlugin.ENV_GENESIS_FILE, genesis)));
+    assertEquals(
+        Set.of(FIXED_ID),
+        genesisBootnodes(
+            Map.of(
+                PermissioningPlugin.ENV_GENESIS_FILE,
+                genesis,
+                PermissioningPlugin.ENV_DISCOVERY_ENABLED,
+                "true")));
+  }
+
+  @Test
+  void genesisKeysAreCaseInsensitiveAsInBesu() throws IOException {
+    String genesis =
+        genesisFile(
+            "{\"Config\":{\"DISCOVERY\":{\"bootNodes\":[\"enode://"
+                + "22".repeat(64)
+                + "@10.0.0.1:30303\"]}}}");
+    assertEquals(
+        Set.of(FIXED_ID), genesisBootnodes(Map.of(PermissioningPlugin.ENV_GENESIS_FILE, genesis)));
+  }
+
+  @Test
+  void genesisBootnodesAreIgnoredWhenBootnodesAreConfigured() throws IOException {
+    assertTrue(
+        genesisBootnodes(
+                Map.of(
+                    PermissioningPlugin.ENV_GENESIS_FILE,
+                    genesisWithBootnode(),
+                    PermissioningPlugin.ENV_BOOTNODES,
+                    "enode://" + "33".repeat(64) + "@10.0.0.3:30303"))
+            .isEmpty());
+  }
+
+  @Test
+  void genesisBootnodesAreIgnoredWhenDiscoveryIsDisabled() throws IOException {
+    assertTrue(
+        genesisBootnodes(
+                Map.of(
+                    PermissioningPlugin.ENV_GENESIS_FILE,
+                    genesisWithBootnode(),
+                    PermissioningPlugin.ENV_DISCOVERY_ENABLED,
+                    "false"))
+            .isEmpty());
+  }
+
+  @Test
+  void absentOrUnreadableGenesisBootnodesAreIgnored() throws IOException {
+    assertTrue(genesisBootnodes(Map.of()).isEmpty());
+    assertTrue(
+        genesisBootnodes(
+                Map.of(PermissioningPlugin.ENV_GENESIS_FILE, tempDir.resolve("missing").toString()))
+            .isEmpty());
+    for (String content :
+        List.of(
+            "",
+            "not json",
+            "[]",
+            "{\"config\":{\"chainId\":1}}",
+            "{\"config\":{\"discovery\":{\"bootnodes\":[]}}}")) {
+      assertTrue(
+          genesisBootnodes(Map.of(PermissioningPlugin.ENV_GENESIS_FILE, genesisFile(content)))
+              .isEmpty(),
+          "Expected no bootnodes from: " + content);
+    }
+  }
+
+  @Test
+  void loadFixedNodesIncludesTheGenesisBootnodes() throws IOException {
+    SecurityModule securityModule = mock(SecurityModule.class);
+    when(securityModule.getPublicKey())
+        .thenReturn(() -> new ECPoint(BigInteger.ONE, BigInteger.TWO));
+    SecurityModuleService securityModules = mock(SecurityModuleService.class);
+    when(securityModules.getByName("localfile")).thenReturn(Optional.of(() -> securityModule));
+    when(serviceManager.getService(SecurityModuleService.class))
+        .thenReturn(Optional.of(securityModules));
+    when(serviceManager.getService(PermissioningService.class))
+        .thenReturn(Optional.of(permissioningService));
+    PermissioningPlugin plugin =
+        new PermissioningPlugin(
+            configWith(PermissioningPlugin.ENV_GENESIS_FILE, genesisWithBootnode())::get);
+    plugin.register(serviceManager);
+
+    plugin.loadFixedNodes();
+
+    assertTrue(plugin.isFixedNode(enodeWithId(FIXED_ID)));
+    assertFalse(plugin.isFixedNode(enodeWithId(OTHER_ID)));
   }
 
   @Test
