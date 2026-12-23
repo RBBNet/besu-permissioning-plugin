@@ -1,6 +1,6 @@
 # On-Chain Permissioning Plugin for Hyperledger Besu
 
-CPQD developed this on-chain permissioning plugin for Hyperledger Besu. It validates EVM transactions and P2P node connections using smart contracts via Besu's `TransactionSimulationService` API.
+A Besu plugin that lets permissioned networks use smart contracts to decide which peers may connect and which transactions may proceed.
 
 It restores and modernizes the on-chain permissioning capabilities using an Ingress-Proxy-Rules smart contract pattern.
 
@@ -56,22 +56,29 @@ It restores and modernizes the on-chain permissioning capabilities using an Ingr
 
 ## Building from Source
 
-Requires **Java 21** and Gradle.
+From the repository root, use **JDK 21** and the included Gradle wrapper to build the plugin JAR:
 
 ```bash
-./gradlew clean shadowJar
+./gradlew shadowJar
 ```
-
-The output fat JAR will be created at:
-`build/libs/besu-plugin-permissioning.jar`
 
 ## Installation
 
-Copy `besu-plugin-permissioning.jar` into the `plugins/` directory of your Hyperledger Besu node:
+1. **Install the JAR on each node that will enforce permissioning.** Copy the build output to the node's Besu plugins directory. For a Besu installation under `/opt/besu`, run:
 
-```bash
-cp build/libs/besu-plugin-permissioning.jar /opt/besu/plugins/
-```
+   ```bash
+   mkdir -p /opt/besu/plugins
+   cp build/libs/besu-plugin-permissioning.jar /opt/besu/plugins/
+   ```
+
+   For a container deployment, mount the JAR into the container as shown in the [Docker Compose example](#docker-compose-example).
+
+2. **Configure the contracts.** In the environment of the Besu process, set `BESU_PERMISSIONS_ACCOUNTS_CONTRACT_ADDRESS` to the deployed Account Ingress address. For contract-based peer connections, also set `BESU_PERMISSIONS_NODES_CONTRACT_ADDRESS` to the Node Ingress address and select the matching interface version. See [Environment variables](#environment-variables) for defaults and [initial sync](#node-permissioning-during-initial-sync) for peer configuration.
+
+3. **Restart Besu** with its existing network configuration. Check the startup logs for `On-Chain Permissioning Plugin started.` and confirm the logged Ingress addresses match your deployment.
+
+> [!IMPORTANT]
+> **Rolling upgrades from Besu 25.x to 26.6 on QBFT or IBFT 2.0 networks.** Before restarting each upgraded node, enable legacy encoding with `--Xbft-legacy-protocol-encoding=true` or `BESU_XBFT_LEGACY_PROTOCOL_ENCODING=true`. This lets upgraded validators exchange consensus messages with peers still running 25.x. Apply the flag on the 26.6 side of the upgrade. When running Besu 26.6 directly on the host, use Java 25 or later. [Besu 26.6.0 release notes](https://github.com/besu-eth/besu/releases/tag/26.6.0)
 
 ## Configuration
 
@@ -104,14 +111,22 @@ If no fixed node is configured, or the plugin cannot determine the local node ID
 
 ### Docker Compose Example
 
-```yaml
-version: '3.8'
+To choose a Besu image, set `IMAGE_BESU` in the `.env` file next to `compose.yaml`. Replace `<tag>` with the image tag used by your network:
 
+```dotenv
+IMAGE_BESU=hyperledger/besu:<tag>
+```
+
+Merge these settings into your existing Besu service and replace the example Ingress addresses with your deployed addresses.
+
+```yaml
 services:
   besu:
-    image: hyperledger/besu:25.12.0
+    image: ${IMAGE_BESU:-hyperledger/besu}
     container_name: besu-permissioned-node
     environment:
+      # Optional: require the permissioning plugin at startup.
+      # BESU_PLUGINS: "PermissioningPlugin"
       BESU_PERMISSIONS_ACCOUNTS_CONTRACT_ADDRESS: "0x0000000000000000000000000000000000008888"
       BESU_PERMISSIONS_NODES_CONTRACT_ADDRESS: "0x0000000000000000000000000000000000009999"
       BESU_PERMISSIONS_NODES_CONTRACT_VERSION: "1"
@@ -120,6 +135,27 @@ services:
     ports:
       - "8545:8545"
       - "30303:30303"
+```
+
+By default, Besu loads all plugins it discovers in the plugins directory. Uncomment `BESU_PLUGINS` to load only the plugins you list and require them at startup. Keep the JAR mounted and include every other plugin the node needs in the same comma-separated list. Names are case-sensitive. If Besu cannot find a listed plugin, startup fails. [Besu plugin configuration](https://docs.besu-eth.org/public-networks/reference/options#plugins)
+
+#### Optional setting for a mixed-version BFT network
+
+QBFT and IBFT 2.0 validators exchange consensus messages to agree on the next block. Besu 25.x peers expect the older message encoding and can fail to decode messages from upgraded nodes (`RLPException`). Legacy encoding lets upgraded nodes send messages those peers can read. This is a Besu consensus setting and applies independently of the permissioning plugin. [Besu 26.6.0 release notes](https://github.com/besu-eth/besu/releases/tag/26.6.0)
+
+During a rolling upgrade, enable legacy encoding on each node moving to Besu 26.6 **before it rejoins a network with 25.x peers**. Keep it enabled while any BFT peers still require the older format. Once all peers support the newer encoding, remove the setting from the upgraded nodes and restart them to use the default. For a new network running entirely on 26.6, use the default from the start.
+
+To enable legacy encoding in Compose, append this entry to the upgraded node's existing `services.besu.command` list:
+
+```yaml
+    command:
+      - --Xbft-legacy-protocol-encoding=true
+```
+
+Alternatively, add the equivalent variable to `services.besu.environment`:
+
+```yaml
+      BESU_XBFT_LEGACY_PROTOCOL_ENCODING: "true"
 ```
 
 ## Testing
